@@ -1,25 +1,25 @@
 # Section 3 · machine-readable half of the design for LogiX-VN ParcelSort AI (100x scale)
 app:
-  name: "LogiX-VN ParcelSort AI (100x National Sorting Network)"
-  one_line: "Real-time parcel image classification, damage screening, and route scoring for 500 automated conveyor cameras across 50 LogiX-VN sorting hubs."
+  name: "LogiX-VN ParcelSort AI (100x National 3-Angle Sorting Network)"
+  one_line: "Real-time 3-angle parcel image classification, damage inspection, and route scoring for 3,000 conveyor cameras across 100 LogiX-VN sorting hubs."
 
 load:
-  peak_rps: 5000
+  peak_rps: 30000
   peak_to_avg: 4.0
   slo_p95_ms: 200
-  assumption_why: "1x pilot runs 1 hub with 5 conveyors at 10 parcels/s (50 RPS). 100x national scale covers 50 hubs x 10 conveyors = 500 cameras x 10 parcels/s = 5,000 peak RPS during 18:00-22:00 flash-sale sort windows (avg 1,250 RPS across 24h, peak/avg = 4.0). Conveyor runs at 2.0 m/s with 0.8 m camera-to-diverter distance (400 ms physical travel); subtracting 100 ms diverter actuation and 100 ms edge-to-cluster network leaves a strict 200 ms p95 AI budget."
+  assumption_why: "1x pilot runs 1 hub with 10 sorting lanes x 3 camera angles (top/left/right) x 10 parcels/s = 300 frames/s. 100x national scale covers 100 hubs x 10 lanes x 3 cameras x 10 parcels/s = 30,000 peak frames/s during 18:00-22:00 flash-sale sort windows (avg 7,500 frames/s across 24h, peak/avg = 4.0). Conveyor runs at 2.0 m/s with 0.8 m camera-to-diverter distance (400 ms physical travel); subtracting 100 ms diverter actuation and 100 ms edge-to-cluster network leaves a strict 200 ms p95 AI budget."
 
 tiers:
   - name: "api-ingest-gateway"
     kind: "Deployment"
     bound: "io"
     load_share: 1.0
-    per_replica_rps: 1250
+    per_replica_rps: 3000
     target_util: 0.7
-    replicas_peak: 6
-    replicas_min: 2
+    replicas_peak: 15
+    replicas_min: 4
     latency_s: 0.015
-    in_flight: 75.0
+    in_flight: 450.0
     cold_start_s: 5.0
     scale_signal: "concurrency"
     gpu: {type: "none", per_replica: 0, sharing: "none"}
@@ -28,52 +28,52 @@ tiers:
     kind: "InferenceService"
     bound: "gpu"
     load_share: 1.0
-    per_replica_rps: 2500
+    per_replica_rps: 19539.75
     target_util: 0.7
     replicas_peak: 3
     replicas_min: 2
-    latency_s: 0.11
-    in_flight: 550.0
-    cold_start_s: 20.0
+    latency_s: 0.0115
+    in_flight: 345.0
+    cold_start_s: 0.5973
     scale_signal: "queue_depth"
     gpu: {type: "NVIDIA-T4", per_replica: 1, sharing: "dedicated"}
 
   - name: "route-scoring-worker"
     kind: "Deployment"
     bound: "cpu"
-    load_share: 0.25
-    per_replica_rps: 300
+    load_share: 0.1
+    per_replica_rps: 500
     target_util: 0.7
-    replicas_peak: 6
-    replicas_min: 2
+    replicas_peak: 9
+    replicas_min: 3
     latency_s: 0.025
-    in_flight: 31.25
+    in_flight: 75.0
     cold_start_s: 8.0
     scale_signal: "cpu"
     gpu: {type: "none", per_replica: 0, sharing: "none"}
 
 evidence:
-  # S1 values copied verbatim from results/s1.json (disclosed fallback fixture fixtures/s1_example.json, valid: false)
-  from_s1: {X_gpu_img_s: 2500.0, T_cold_s: 20.0}
-  # S2 values copied verbatim from results/s2.json (measured on local laptop, seed 1712, T_cold = 20.0s)
-  from_s2: {queue_policy_p95_wait_s: 8.0, cpu_policy_p95_wait_s: 181.0}
+  # Real Tesla T4 benchmark values copied verbatim from results/s1.json (bench_amp-fp16.json, valid: true)
+  from_s1: {X_gpu_img_s: 19539.75, T_cold_s: 0.5973}
+  # Real laptop S2 values copied verbatim from results/s2.json (seed 1712, T_cold = 0.5973s)
+  from_s2: {queue_policy_p95_wait_s: 0.0, cpu_policy_p95_wait_s: 181.0}
 
 cost:
   gpu_hour_usd: 0.55
   gpu_hours_per_day_min: 48.0
   gpu_hours_per_day_peak: 72.0
-  usd_per_1k_requests: 0.0004
+  usd_per_1k_requests: 0.0001
 
 failure_modes:
-  - what: "Flash-sale burst (3x sudden surge) arrives faster than GPU cold start (T_cold = 20 s), building up to 100,000 queued frames and breaching the 200 ms conveyor diverter SLO."
-    detect: "Prometheus alert on parcel_queue_depth > 1,500 or queue_oldest_item_age_ms > 40 ms sustained for 5 s, plus KEDA pending-pod count > 0."
-    respond: "Keep replicas_min = 2 T4 GPUs warm at all times, pre-scale to 3-4 GPUs via KEDA cron 5 minutes before scheduled 18:00 peak windows, and shed low-priority secondary damage-classification frames to barcode-only fast path if queue wait exceeds 60 ms."
+  - what: "Flash-sale burst (3x sudden surge) arrives while new K8s GPU node/container is still starting (container cold start ~15-20 s on top of 0.597 s model warmup), building up queue backlog and risking the 200 ms diverter SLO."
+    detect: "Prometheus alert on parcel_queue_depth > 4,500 frames or queue_oldest_item_age_ms > 40 ms sustained for 5 s, plus KEDA pending-pod count > 0."
+    respond: "Keep replicas_min = 2 warm T4 GPUs at all times (39,079 img/s raw burst capacity), pre-scale to 3 GPUs via KEDA cron 5 minutes before 18:00 peak, and shed secondary side-angle damage frames (keep top-angle only, cutting load 66%) if queue wait exceeds 60 ms."
   - what: "Single NVIDIA T4 GPU suffers CUDA Xid hardware error or VRAM OOM on corrupted oversized camera frame, causing CrashLoopBackOff and dropping 33% of peak GPU capacity."
     detect: "NVIDIA DCGM Exporter alerts on DCGM_FI_DEV_XID_ERRORS > 0, readinessProbe /v2/health/ready failures, and sudden spike in gRPC 503/DeadlineExceeded rate (> 0.5%)."
-    respond: "Gateway validates image dimensions (<= 64x64 uint8 / <= 128 KB) before enqueueing to prevent poison-pill OOM; Kubernetes evicts and replaces unhealthy GPU pod while PodDisruptionBudget keeps remaining replicas serving; dynamic batcher trims max_batch_delay to 5 ms to protect latency during degraded mode."
+    respond: "Gateway validates image dimensions (<= 64x64 uint8 / <= 128 KB) before enqueueing to prevent poison-pill OOM; Kubernetes evicts and replaces unhealthy GPU pod while PodDisruptionBudget keeps >= 2 T4 replicas serving (still > 30,000 peak RPS with short-term utilization 77%)."
   - what: "Depot-skewed regional surge (e.g. HCM and HN sorting hubs generating 70% of traffic during campaign cutoff) saturates route-scoring workers if partitioned by depot prefix."
     detect: "Per-worker queue lag imbalance > 1.25x or route-scoring-worker p95 latency > 50 ms alongside uneven pod CPU utilization."
     respond: "Partition messages by deterministic crc32(parcel_id) % N (validated in S2 with imbalance 1.02x, 0 missing/duplicate) rather than depot code; fall back to cached default hub-to-hub lookup table if route scoring exceeds 40 ms deadline."
-  - what: "Dusty/blurred conveyor camera lens causes ResNet-18 softmax confidence collapse (< 0.60), flooding the physical manual-reject chute even though latency and GPU metrics look healthy."
+  - what: "Dusty/blurred conveyor camera lens causes ResNet-18 softmax confidence collapse (< 0.60), flooding the physical manual-reject chute even though GPU latency (11.49 ms p95) and utilization look healthy."
     detect: "Model telemetry metric low_confidence_rate_by_camera > 8% over a 2-minute sliding window (per camera_id tag) or sudden class-distribution KL divergence."
-    respond: "Alert hub maintenance technician with exact camera_id for lens cleaning, automatically bypass ML damage gate for that camera to barcode-only routing, and flag affected frames for offline retraining audit."
+    respond: "Alert hub maintenance technician with exact camera_id for lens cleaning, automatically fuse remaining 2 clean camera angles for that lane, and flag affected frames for offline retraining audit."

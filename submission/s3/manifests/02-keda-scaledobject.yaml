@@ -33,8 +33,8 @@ spec:
       metadata:
         serverAddress: http://prometheus-operated.monitoring.svc:9090
         metricName: parcel_queue_depth
-        # Target <= 250 queued frames per GPU (~100 ms backlog at 2,500 img/s)
-        threshold: "250"
+        # Target <= 1,500 queued frames per GPU (~77 ms backlog at measured 19,540 img/s on T4 FP16)
+        threshold: "1500"
         query: sum(parcel_inbound_queue_depth{namespace="parcelsort-prod"})
     - type: cron
       metadata:
