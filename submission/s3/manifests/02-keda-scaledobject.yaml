@@ -1,0 +1,45 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-gpu-classifier-scaler
+  namespace: parcelsort-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: parcel-gpu-classifier
+  pollingInterval: 5
+  cooldownPeriod: 180
+  minReplicaCount: 2
+  maxReplicaCount: 6
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 15
+        scaleDown:
+          # Long stabilization window avoids repeatedly paying T_cold = 20s (lesson from S2)
+          stabilizationWindowSeconds: 180
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring.svc:9090
+        metricName: parcel_queue_depth
+        # Target <= 250 queued frames per GPU (~100 ms backlog at 2,500 img/s)
+        threshold: "250"
+        query: sum(parcel_inbound_queue_depth{namespace="parcelsort-prod"})
+    - type: cron
+      metadata:
+        # Pre-warm to peak capacity 5 minutes before 18:00-22:00 flash-sale sorting window
+        timezone: Asia/Ho_Chi_Minh
+        start: "55 17 * * *"
+        end: "05 22 * * *"
+        desiredReplicas: "3"
