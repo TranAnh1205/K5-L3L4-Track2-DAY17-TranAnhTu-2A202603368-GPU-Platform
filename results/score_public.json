@@ -1,15 +1,27 @@
 {
   "s1.baseline valid on a GPU": {
     "max": 3,
-    "got": 0
+    "got": 3
   },
   "s1.≥3 optimised runs, predictions unchanged": {
     "max": 6,
-    "got": 0
+    "got": 6
+  },
+  "s1.infer speed-up 10.54× (floor 3.0× for Tesla T4)": {
+    "max": 8,
+    "got": 8
+  },
+  "s1.train speed-up 2.75×, loss not worse": {
+    "max": 4,
+    "got": 4
+  },
+  "s1.timings internally consistent": {
+    "max": 2,
+    "got": 2
   },
   "s1.results/s1.json exported from a real run": {
     "max": 2,
-    "got": 0
+    "got": 2
   },
   "s1.submission/s1/STACK.md present (TA reads it)": {
     "max": 0,
@@ -52,7 +64,7 @@
     "got": 12
   },
   "total": [
-    42,
-    53
+    67,
+    67
   ]
 }
