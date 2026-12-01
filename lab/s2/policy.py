@@ -50,15 +50,44 @@ def policy_cpu(obs: Obs, mem: dict) -> int:
 
 
 def policy_queue(obs: Obs, mem: dict) -> int:
-    """TODO (section 2, stage 6): scale on the work that is waiting, not on CPU.
+    """Scale on estimated arrival rate + queue drain, counting starting workers.
 
-    Things a good answer thinks about (no formula given on purpose):
-      * how much work one worker clears per decision interval
-      * workers that are still starting will help soon, but not now
-      * a burst that lasts less than one cold start
-      * scaling down too eagerly, then paying the cold start again
+    * Estimate arrival rate from served rate plus queue-depth delta over dt, smoothed via EWMA
+    * Steady-state workers target 85% utilization; backlog drain targets the 2.0 s SLO window
+    * Starting workers are counted in `current`, so we never double-order during cold start
+    * Scale-up reacts immediately; scale-down holds peak recent need for clamp(cold_s, 15s, 30s)
     """
-    raise NotImplementedError("TODO: section 2, stage 6")
+    prev_w = mem.get("prev_w", 0)
+    prev_r = mem.get("prev_r", obs.ready)
+    prev_t = mem.get("prev_t", obs.t - DECIDE_EVERY)
+    dt = max(1.0, obs.t - prev_t)
+
+    served_est = (
+        obs.running
+        if obs.waiting == 0
+        else max(obs.running, 0.5 * (prev_r + obs.ready) * obs.capacity)
+    )
+    lam_inst = max(0.0, served_est + (obs.waiting - prev_w) / dt)
+    lam_ewma = lam_inst if "lam" not in mem else 0.6 * lam_inst + 0.4 * mem["lam"]
+    mem["lam"] = lam_ewma
+    mem["prev_w"] = obs.waiting
+    mem["prev_r"] = obs.ready
+    mem["prev_t"] = obs.t
+
+    lam_use = max(lam_inst, lam_ewma)
+    cap = max(1e-9, obs.capacity)
+    need_steady = lam_use / (cap * 0.85)
+    need_drain = obs.waiting / (cap * 2.0)
+    need = max(MIN_WORKERS, math.ceil(need_steady + need_drain))
+
+    current = obs.ready + obs.starting
+    hold = max(15.0, min(30.0, obs.cold_s))
+    hist = mem.setdefault("hist", [])
+    hist.append((obs.t, need))
+    mem["hist"] = hist = [(t, d) for t, d in hist if obs.t - t <= hold]
+    if need >= current:
+        return need
+    return max(MIN_WORKERS, max(d for _, d in hist))
 
 
 POLICIES = {"cpu": policy_cpu, "queue": policy_queue}

@@ -8,11 +8,12 @@ Status:
     run_sequential   given
     run_threads      given
     run_processes    given, but it does NOT work yet on Windows/macOS (or with spawn). Find out why.
-    run_async        TODO (IO work only: use the async variant of W3)
+    run_async        done (semaphore-bounded gather)
 """
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 
@@ -25,14 +26,25 @@ def run_threads(fn, tasks, n):
         return list(ex.map(lambda t: fn(*t), tasks))
 
 
+def _call(fn, t):
+    # module-level so it can be pickled and re-imported by spawned workers (a lambda cannot)
+    return fn(*t)
+
+
 def run_processes(fn, tasks, n):
     with ProcessPoolExecutor(max_workers=n) as ex:
-        return list(ex.map(lambda t: fn(*t), tasks))
+        return list(ex.map(partial(_call, fn), tasks))
 
 
 async def run_async(afn, tasks, n):
     """Run `afn(*task)` coroutines with at most n in flight. Return results in task order."""
-    raise NotImplementedError("TODO: section 2, stage 4")
+    sem = asyncio.Semaphore(n)
+
+    async def one(t):
+        async with sem:
+            return await afn(*t)
+
+    return await asyncio.gather(*(one(t) for t in tasks))
 
 
 RUNNERS = {"sequential": run_sequential, "threads": run_threads, "processes": run_processes}
