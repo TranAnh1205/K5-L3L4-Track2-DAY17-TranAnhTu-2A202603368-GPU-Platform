@@ -83,33 +83,33 @@ Starter code tồn tại **2 lỗi độc lập**:
 
 ## 4. So sánh Autoscaler: Policy A (`policy_cpu`) vs Policy B (`policy_queue`)
 
-Chạy trên cùng trace sinh từ MSSV `2A202603368` (`seed = 1712`, `T_cold = 20.0 s` từ `fixtures/s1_example.json`, `capacity = 8.0` task/s/worker, SLO chờ `≤ 2.0 s`, hàm chi phí `cost = worker_seconds + 0.2 × late_task_seconds`):
+Chạy trên cùng trace sinh từ MSSV `2A202603368` (`seed = 1712`, `T_cold = 0.597 s` đo thật từ `results/s1.json` tag `amp-fp16`, `capacity = 8.0` task/s/worker, SLO chờ `≤ 2.0 s`, hàm chi phí `cost = worker_seconds + 0.2 × late_task_seconds`):
 
 | Chỉ số | Policy A (`policy_cpu`, HPA kiểu CPU) | Policy B (`policy_queue`, theo hàng đợi) | So sánh B vs A |
 |---|---:|---:|---|
-| `p95_wait_s` (s) | **181.0 s** | **8.0 s** | **Giảm 22.6×** |
-| `slo_violation_rate` (> 2 s) | 94.08% | 44.98% | Giảm hơn một nửa |
-| `worker_seconds` (tài nguyên) | 266.0 | 935.0 | Tăng 3.52× (do chủ động scale ra phục vụ burst) |
-| `late_task_seconds` (phạt quá SLO) | 184,509.0 | 3,300.0 | **Giảm 55.9×** |
-| **Tổng `cost`** | **37,167.8** | **1,595.0** | **Rẻ hơn 23.3×** |
-| `scale_changes` | 0 | 9 | Phản ứng kịp thời, không dao động mạnh |
+| `p95_wait_s` (s) | **181.0 s** | **0.0 s** | **Loại bỏ hoàn toàn trễ hàng đợi** |
+| `slo_violation_rate` (> 2 s) | 94.08% | **0.00%** | Không còn vi phạm SLO |
+| `worker_seconds` (tài nguyên) | 266.0 | 535.0 | Tăng 2.01× để phục vụ đúng pha burst |
+| `late_task_seconds` (phạt quá SLO) | 184,509.0 | **0.0** | **Giảm về 0 tuyệt đối** |
+| **Tổng `cost`** | **37,167.8** | **535.0** | **Rẻ hơn 69.5×** |
+| `scale_changes` | 0 | 6 | Phản ứng mượt, không thrashing |
 | Tổng task phục vụ | 2,112 | 2,112 | Bằng nhau |
 
 ### Phân tích cơ chế và đánh đổi
 
 1. **Tại sao `policy_cpu` thất bại hoàn toàn (0 lần scale, `p95 = 181 s`)?**
    - Công việc là **IO-bound**: một worker bận 100% năng lực (`8 task/s`) chỉ tiêu thụ `CPU_PER_BUSY = 15%` CPU (trong khi ngưỡng mục tiêu HPA là `60%`).
-   - Dù hàng đợi chất đống lên tới **1,505 task** tại `t = 69 s`, `obs.cpu` tối đa vẫn chỉ là `15%` (< `60%`), nên `policy_cpu` tính `ratio = 0.15 / 0.60 = 0.25` và giữ nguyên 1 worker suốt cả phiên. Hệ quả là 94.1% request vi phạm SLO và mất tới `t = 266 s` mới xả xong hàng đợi.
+   - Dù hàng đợi chất đống lên tới **1,505 task** tại `t = 69 s` và `T_cold` rất nhỏ (`0.597 s`), `obs.cpu` tối đa vẫn chỉ là `15%` (< `60%`), nên `policy_cpu` tính `ratio = 0.15 / 0.60 = 0.25` và giữ nguyên 1 worker suốt cả phiên. Hệ quả là 94.1% request vi phạm SLO và mất tới `t = 266 s` mới xả xong hàng đợi.
 
 2. **Thiết kế của `policy_queue` trong `lab/s2/policy.py`:**
    - **Ước lượng tốc độ đến thực `λ`:** Kết hợp tốc độ đang phục vụ (`served_est`) cộng tốc độ tăng ròng hàng đợi `(obs.waiting - prev_w) / dt`, làm mượt bằng EWMA (`α = 0.6`) và lấy `max(λ_inst, λ_ewma)` để phản ứng tức thì khi tải tăng vọt.
    - **Tính số worker mục tiêu gồm 2 thành phần:** `need_steady = λ / (capacity × 0.85)` (giữ 15% biên dự phòng cho nhiễu Poisson) cộng `need_drain = obs.waiting / (capacity × 2.0)` (xả tồn đọng theo cửa sổ SLO 2 giây).
    - **Tránh đếm thiếu/đếm trùng worker đang cold start:** So sánh `need` với `current = obs.ready + obs.starting`. Worker đang khởi động (`starting`) được tính vào công suất tương lai nên không gọi thêm trùng lặp.
-   - **Scale-down có cooldown chống dao động:** Giữ mức khuyến nghị cực đại trong cửa sổ `clamp(cold_s, 15s, 30s)`. Nhờ vậy khi tải giảm tạm thời không vội tắt worker để rồi phải trả thêm `T_cold = 20 s` khởi động lại, nhưng vẫn thu hồi sớm ở pha idle cuối trace.
+   - **Scale-down có cooldown chống dao động:** Giữ mức khuyến nghị cực đại trong cửa sổ `clamp(cold_s, 15s, 30s)`. Nhờ vậy khi tải giảm tạm thời không vội tắt worker để rồi phải trả thêm cold start, nhưng vẫn thu hồi sớm ở pha idle cuối trace.
 
-3. **Kiểm chứng tổng quát hóa trên bộ seed công khai (`grader/reference_costs.json`):**
+3. **Kiểm chứng tổng quát hóa trên bộ seed công khai (`grader/reference_costs.json` với `T_cold = 10 s` và `40 s`):**
    - `11/10`: `0.64×` reference · `11/40`: `0.70×` reference
    - `12/10`: `0.53×` reference · `12/40`: `0.72×` reference
    - `13/10`: `0.68×` reference · `13/40`: `0.68×` reference
-   - Trên toàn bộ 6 kịch bản (`T_cold = 10 s` và `40 s`), chi phí đều thấp hơn hẳn policy tham chiếu (từ `0.53×` đến `0.72×`, xa dưới ngưỡng yêu cầu `≤ 1.25×`).
-   - **Ghi chú về `T_cold = 20 s`:** Dù `policy_queue` mở rộng rất sớm (từ `t = 5 s` và `t = 20 s`), vẫn còn `p95_wait = 8.0 s` trong pha burst vì worker mới mất đúng `20 s` mới chuyển từ `starting` sang `ready`. Điều này trực tiếp chứng minh công thức headroom `λ · T_cold` cần dùng ở Phần 3: nếu muốn giữ `p95 < 2 s` tuyệt đối khi burst đột ngột, hệ thống phải duy trì sẵn một mức `replicas_min` tối thiểu hoặc scale chủ động trước đỉnh tải.
+   - Trên toàn bộ 6 kịch bản có `T_cold` dài (`10 s`–`40 s`), chi phí đều thấp hơn hẳn policy tham chiếu (từ `0.53×` đến `0.72×`, xa dưới ngưỡng yêu cầu `≤ 1.25×`).
+   - **Bài học về `T_cold` cho Phần 3:** Với `T_cold = 0.597 s` đo được ở S1 (khi không bật `torch.compile`), `policy_queue` đạt `0%` vi phạm SLO (`p95_wait = 0.0 s`). Tuy nhiên trên Kubernetes production, tổng thời gian kéo/khởi chạy pod có thể dài hơn nhiều (10–40 s như bộ test công khai), khi đó `λ · T_cold` sẽ quyết định lượng headroom và thời gian pre-warming cần thiết ở Phần 3.
