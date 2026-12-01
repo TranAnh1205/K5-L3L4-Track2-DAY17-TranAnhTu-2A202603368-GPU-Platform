@@ -1,0 +1,58 @@
+{
+  "s1.baseline valid on a GPU": {
+    "max": 3,
+    "got": 0
+  },
+  "s1.≥3 optimised runs, predictions unchanged": {
+    "max": 6,
+    "got": 0
+  },
+  "s1.results/s1.json exported from a real run": {
+    "max": 2,
+    "got": 0
+  },
+  "s1.submission/s1/STACK.md present (TA reads it)": {
+    "max": 0,
+    "got": 0
+  },
+  "s1.submission/s1/OPTIMISE.md present (TA reads it)": {
+    "max": 0,
+    "got": 0
+  },
+  "s2.predictions saved before measuring": {
+    "max": 3,
+    "got": 3
+  },
+  "s2.matrix: 12/12 cells ran": {
+    "max": 6,
+    "got": 6
+  },
+  "s2.demo_spawn runs under spawn": {
+    "max": 3,
+    "got": 3
+  },
+  "s2.shard: every parcel exactly once": {
+    "max": 4,
+    "got": 4
+  },
+  "s2.shard: imbalance 1.02× (≤ 1.25)": {
+    "max": 3,
+    "got": 3
+  },
+  "s2.queue policy cost vs reference on public seeds (×0.64, ×0.70, ×0.53, ×0.72, ×0.68, ×0.68; ≤ ×1.25 = full)": {
+    "max": 8,
+    "got": 8
+  },
+  "s2.w1 scaling curve measured (efficiency shape checked by TA)": {
+    "max": 3,
+    "got": 3
+  },
+  "s3.consistency checks 22/22": {
+    "max": 12,
+    "got": 12
+  },
+  "total": [
+    42,
+    53
+  ]
+}
